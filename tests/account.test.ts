@@ -69,6 +69,7 @@ import {
   UPLOAD_LEASE_MS,
   deleteSignedInAccount,
   grantOptIn,
+  removeOwnedEntries,
   optedIn,
   pushBackup,
   readSyncedIds,
@@ -1153,6 +1154,10 @@ test("a remote delete does not use the user tombstone", () => {
   const block = notebook.slice(start, notebook.indexOf("/>", start));
   assert.equal(block.includes("dropEntry("), true);
   assert.equal(block.includes("removeEntry("), false);
+  assert.equal(block.includes("removeOwnedEntries("), true);
+  assert.equal(block.includes("!removed.includes(item.id)"), true);
+  assert.equal(block.includes("remoteDeleteClosesEditor("), true);
+  assert.equal(block.includes("entryRef.current.id, removed"), true);
   const erase = notebook.slice(
     notebook.indexOf("async function erase"),
     notebook.indexOf("async function undoDelete"),
@@ -5348,6 +5353,30 @@ test("a backup rollback leaves a snapshot another device wrote", async () => {
     written,
   );
   assert.deepEqual(uploads, []);
+});
+
+test("a re-import during a multi-entry account delete stays", async () => {
+  const store = memory();
+  rememberSynced(store, ["first", "kept", "later"], "user-a");
+  rememberDownloaded(store, ["later"], "user-a");
+  const dropped: string[] = [];
+  const removed = await removeOwnedEntries(
+    ["first", "kept", "later"],
+    "user-a",
+    store,
+    async (id) => {
+      if (id === "first") retireEntry(store, "user-a", "later");
+      dropped.push(id);
+    },
+  );
+  assert.deepEqual(dropped, ["first", "kept"]);
+  assert.deepEqual(removed, ["first", "kept"]);
+  const withoutSession: string[] = [];
+  const all = await removeOwnedEntries(["later"], null, store, async (id) => {
+    withoutSession.push(id);
+  });
+  assert.deepEqual(withoutSession, ["later"]);
+  assert.deepEqual(all, ["later"]);
 });
 
 test("a re-imported note that uploads is removed when the account is deleted", async () => {

@@ -101,10 +101,12 @@ import {
   savedAfterBackupPull,
 } from "./account/backup.ts";
 import {
+  getAccountSnapshot,
   guardSourceSearch,
   restoreCurrentEntry,
   retireCurrentEntry,
 } from "./account/store.ts";
+import { removeOwnedEntries } from "./account/sync.ts";
 const Anatomy = lazy(() => import("./anatomy/Anatomy"));
 const BodyReference = lazy(() => import("./anatomy/BodyReference"));
 void import("./anatomy/Anatomy");
@@ -617,9 +619,17 @@ export default function Notebook({
               return stored;
             }}
             onRemove={async (ids, reason) => {
-              for (const id of ids) await dropEntry(id);
-              setSaved((old) => old.filter((item) => !ids.includes(item.id)));
-              if (!remoteDeleteClosesEditor(entryRef.current.id, ids)) return;
+              const removed = await removeOwnedEntries(
+                ids,
+                getAccountSnapshot().session?.uid ?? null,
+                localStorage,
+                (id) => dropEntry(id),
+              );
+              setSaved((old) =>
+                old.filter((item) => !removed.includes(item.id)),
+              );
+              if (!remoteDeleteClosesEditor(entryRef.current.id, removed))
+                return;
               const kept = entryKeptAfterRemove(
                 entryRef.current,
                 saved.find((item) => item.id === entryRef.current.id),

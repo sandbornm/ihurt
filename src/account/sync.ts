@@ -1304,6 +1304,34 @@ export async function pushBackup<T extends BackupEntry>(input: {
   });
 }
 
+function entryOwnedForRemoval(
+  store: KeyValueStore,
+  uid: string,
+  id: string,
+): boolean {
+  const account = readBook(store)[uid];
+  if (!account) return false;
+  return account.backed.includes(id) || account.downloaded.includes(id);
+}
+
+// The wipe list is fixed when deletion starts. Another tab can retire a later
+// id and import that file again while an earlier row is still being removed.
+// That copy was not backed up, so this pass leaves it on the device.
+export async function removeOwnedEntries(
+  ids: readonly string[],
+  uid: string | null,
+  store: KeyValueStore,
+  drop: (id: string) => Promise<void>,
+): Promise<string[]> {
+  const removed: string[] = [];
+  for (const id of ids) {
+    if (uid !== null && !entryOwnedForRemoval(store, uid, id)) continue;
+    await drop(id);
+    removed.push(id);
+  }
+  return removed;
+}
+
 export type AccountDeleteStage = "api" | "local" | "auth";
 
 export function accountDeleteStage(error: unknown): AccountDeleteStage | null {

@@ -5288,6 +5288,7 @@ test("a first backup PUT is rolled back if opt-in never finishes", async () => {
     },
     "token-a",
     previous,
+    [entry("first-backup", 1)],
   );
   assert.deepEqual(revisions, ["2"]);
   assert.deepEqual(uploads, [["already-there"]]);
@@ -5310,10 +5311,78 @@ test("a first backup PUT is rolled back if opt-in never finishes", async () => {
       mergeFail > putAt &&
       mergeFail < grantAt,
   );
-  assert.equal(afterPut.includes("await revertUnconfirmedBackup("), true);
+  assert.equal(
+    afterPut.includes(
+      "await revertUnconfirmedBackup(api, token, remote, windowed)",
+    ),
+    true,
+  );
   assert.equal(afterPut.includes("await revert();"), true);
   const grantSlice = store.slice(grantAt, grantAt + 80);
   assert.equal(grantSlice.includes("accepted = false"), true);
+});
+
+test("a backup rollback leaves a snapshot another device wrote", async () => {
+  const previous = [entry("already-there", 1)];
+  const written = [entry("already-there", 1), entry("first-backup", 1)];
+  const uploads: string[][] = [];
+  await revertUnconfirmedBackup(
+    {
+      async getEntries() {
+        return {
+          entries: [
+            entry("already-there", 1),
+            entry("first-backup", 1),
+            entry("other-device", 1),
+          ],
+          deleted: [],
+          revision: "3",
+        };
+      },
+      async putEntries(_token, rows) {
+        uploads.push(rows.map((row) => row.id));
+      },
+    },
+    "token-a",
+    previous,
+    written,
+  );
+  assert.deepEqual(uploads, []);
+});
+
+test("a re-imported note that uploads is removed when the account is deleted", async () => {
+  const store = memory();
+  grantOptIn(store, "user-a");
+  rememberSynced(store, ["note"], "user-a");
+  rememberSeenEntries(store, "user-a", ["note"]);
+  retireEntry(store, "user-a", "note");
+  const sent: string[][] = [];
+  await pushBackup({
+    uid: "user-a",
+    token: "token-a",
+    entries: [entry("note", 1)],
+    now: NOW,
+    store,
+    pull: async () => ({ entries: [], deleted: [], revision: "2" }),
+    put: async (_token, rows) => {
+      sent.push(rows.map((row) => row.id));
+    },
+  });
+  assert.deepEqual(sent, [["note"]]);
+  assert.deepEqual(backedIdsFor(store, "user-a"), ["note"]);
+  const wiped: string[] = [];
+  await deleteSignedInAccount({
+    uid: "user-a",
+    token: "token-a",
+    confirmRecentLogin: async () => {},
+    api: { async deleteAccount() {} },
+    removeLocal: async (ids) => {
+      wiped.push(...ids);
+    },
+    deleteAuth: async () => {},
+    store,
+  });
+  assert.deepEqual(wiped, ["note"]);
 });
 
 test("a remote delete stays marked when local removal throws", async () => {

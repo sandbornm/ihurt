@@ -369,6 +369,17 @@ export function backupUploadSet<T extends BackupEntry>(
 // The stored row still needs a provider, so the upload uses this fixed label.
 const BACKUP_PROVIDER = "Your notes";
 
+export function sameBackupSnapshot(
+  left: readonly BackupEntry[],
+  right: readonly BackupEntry[],
+): boolean {
+  const payload = (entries: readonly BackupEntry[]) =>
+    [...entries]
+      .map((entry) => toBackupPayload(entry))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return JSON.stringify(payload(left)) === JSON.stringify(payload(right));
+}
+
 export function toBackupPayload(
   entry: BackupEntry & Partial<SavedMap>,
 ): SavedMap {

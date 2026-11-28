@@ -541,25 +541,23 @@ function retainSynced(
 ) {
   const book = readBook(store);
   const current = book[uid] ?? emptyAccount();
-  const retiredIds = new Set(Object.keys(current.retired));
-  const window = [...new Set(entries.map((entry) => entry.id))].filter(
-    (id) => !retiredIds.has(id),
-  );
+  const window = [...new Set(entries.map((entry) => entry.id))];
+  // These ids were in the upload that just succeeded. A retirement left from
+  // an earlier delete belongs to the previous copy.
+  const retired = { ...current.retired };
+  for (const id of window) delete retired[id];
   const edited = { ...current.edited };
   for (const entry of entries) {
-    if (retiredIds.has(entry.id)) continue;
     const stamp = syncStampOf(entry);
     if (stamp.note || stamp.points) edited[entry.id] = stamp;
   }
   book[uid] = {
     window,
-    backed: [...new Set([...current.backed, ...window])].filter(
-      (id) => !retiredIds.has(id),
-    ),
+    backed: [...new Set([...current.backed, ...window])],
     removed: current.removed,
     downloaded: current.downloaded,
     edited,
-    retired: current.retired,
+    retired,
   };
   writeBook(store, book);
 }
@@ -1252,6 +1250,9 @@ export async function pushBackup<T extends BackupEntry>(input: {
       if (omitted.length > 0) return [];
       if (!current()) return [];
       assertSyncEntryLimit(windowed.length);
+      const retiredBefore = new Set(
+        Object.keys(readBook(input.store)[input.uid]?.retired ?? {}),
+      );
       const upload = await claimUpload(input.store, input.uid);
       try {
         if (!current()) return [];
@@ -1277,16 +1278,16 @@ export async function pushBackup<T extends BackupEntry>(input: {
             for (const id of drop) retireEntry(input.store, input.uid, id);
           }
         } else rememberRemoteDeletes(input.store, remoteGone, input.uid);
-        // The user can delete this entry while the PUT is still sending.
-        // That retirement already ran. This success must not put the id
-        // back on the backup list or the seen list.
+        // A retirement that lands during this PUT belongs to the copy that
+        // was just deleted. A retirement that was already recorded belongs to
+        // an earlier copy, and this upload is the one the user imported back.
         const deletedNow = new Set(await snapshotOf(input.deletedIds));
         const retiredNow = retiredIdsFor(input.store, input.uid);
         const claimed = windowed.filter(
           (entry) =>
             !heldIds.has(entry.id) &&
             !deletedNow.has(entry.id) &&
-            !retiredNow.has(entry.id),
+            !(retiredNow.has(entry.id) && !retiredBefore.has(entry.id)),
         );
         rememberSeenEntries(
           input.store,

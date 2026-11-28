@@ -24,6 +24,7 @@ import {
   idsDeletedOnServer,
   mergeBackupWindow,
   remoteDeletesStillPending,
+  sameBackupSnapshot,
   type BackupEntry,
 } from "./backup.ts";
 import {
@@ -114,9 +115,13 @@ export async function revertUnconfirmedBackup(
   client: Pick<AccountApi, "getEntries" | "putEntries">,
   token: string,
   previous: readonly BackupEntry[],
+  written?: readonly BackupEntry[],
 ): Promise<void> {
   try {
     const latest = await client.getEntries(token);
+    // Another device saved after this activation. Replacing the snapshot
+    // would delete that save. Leave the cloud copy and skip opt-in.
+    if (written && !sameBackupSnapshot(latest.entries, written)) return;
     await client.putEntries(token, previous, latest.revision);
   } catch {
     // Best-effort rollback. Opt-in still does not complete.
@@ -428,7 +433,7 @@ export async function enableBackup(
             revert = async () => {
               if (!accepted || !api) return;
               accepted = false;
-              await revertUnconfirmedBackup(api, token, remote);
+              await revertUnconfirmedBackup(api, token, remote, windowed);
             };
             if (
               state.session?.uid !== session.uid ||

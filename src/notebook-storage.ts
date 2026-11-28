@@ -440,6 +440,34 @@ export function withStampedResearch<E extends SavedMap>(
 const differs = (left: unknown, right: unknown) =>
   JSON.stringify(left) !== JSON.stringify(right);
 
+// The pin comment stays on this device. It is not a new observation, so it
+// does not move the pin clock that backup uses to choose coordinates.
+function pointObservation(point: PainPoint) {
+  const { comment: _comment, ...observation } = point;
+  return observation;
+}
+
+export function withPointEdit<E extends SavedMap>(
+  entry: E,
+  points: PainPoint[],
+  now: string,
+): E {
+  const moved = differs(
+    (entry.points ?? []).map(pointObservation),
+    points.map(pointObservation),
+  );
+  return {
+    ...entry,
+    points,
+    updated: now,
+    ...(moved ? { pointsUpdated: now } : {}),
+    map: {
+      ...entry.map,
+      regions: [...new Set(points.map((point) => point.region))],
+    },
+  };
+}
+
 // The row's answers, with the answers the editor changed, added or removed
 // since searched applied on top.
 function answersAfterSearch(

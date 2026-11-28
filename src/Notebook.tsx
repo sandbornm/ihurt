@@ -68,6 +68,7 @@ import {
   dropEntry,
   readDeletedIds,
   editorAfterSave,
+  withPointEdit,
   withStampedResearch,
   entryReferences,
   withMapDetails,
@@ -233,17 +234,9 @@ export default function Notebook({
     remember = true,
   ) => {
     if (remember) markHistory.current.record(points);
-    setEntry((old) => {
-      const next = updater(old.points ?? []);
-      const now = new Date().toISOString();
-      return {
-        ...old,
-        points: next,
-        updated: now,
-        pointsUpdated: now,
-        map: { ...old.map, regions: [...new Set(next.map((p) => p.region))] },
-      };
-    });
+    setEntry((old) =>
+      withPointEdit(old, updater(old.points ?? []), new Date().toISOString()),
+    );
   };
   function change(patch: Partial<SavedMap>) {
     const now = new Date().toISOString();
@@ -590,7 +583,7 @@ export default function Notebook({
               ) {
                 const keptEdit = entryKeptAfterRemove(
                   entryRef.current,
-                  open,
+                  committed,
                   crypto.randomUUID(),
                   "remote",
                 );

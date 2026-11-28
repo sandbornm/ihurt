@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   blankEntry,
   finishEntry,
@@ -226,6 +227,74 @@ test("a note edit in a legacy map does not replace a newer cloud pin list", asyn
   assert.deepEqual(merged.points?.[0].position, moved);
   assert.equal(merged.pointsUpdated, cloud.pointsUpdated);
   assert.equal(merged.note, "typed later");
+});
+
+test("a pin comment does not replace a newer pin move", async () => {
+  const { withPointEdit } = await import("../src/notebook-storage.ts");
+  const { mergeBackupWindow } = await import("../src/account/backup.ts");
+  const base = finishEntry(exampleEntry());
+  const stale = [...base.points![0].position] as [number, number, number];
+  base.pointsUpdated = "2026-09-12T12:00:00.000Z";
+  const commented = withPointEdit(
+    base,
+    base.points!.map((point, index) =>
+      index === 0 ? { ...point, comment: "only a comment" } : point,
+    ),
+    "2026-09-14T12:00:00.000Z",
+  );
+  assert.equal(commented.pointsUpdated, "2026-09-12T12:00:00.000Z");
+  assert.equal(commented.points?.[0].comment, "only a comment");
+  const moved = [0.2, 2.4, -0.2] as [number, number, number];
+  const cloud = {
+    ...base,
+    updated: "2026-09-13T12:00:00.000Z",
+    pointsUpdated: "2026-09-13T12:00:00.000Z",
+    points: base.points!.map((point, index) =>
+      index === 0 ? { ...point, comment: undefined, position: moved } : point,
+    ),
+  };
+  const [merged] = mergeBackupWindow(
+    [commented],
+    [cloud],
+    new Set(),
+    Date.parse("2026-09-15T00:00:00.000Z"),
+  );
+  assert.deepEqual(merged.points?.[0].position, moved);
+  assert.notDeepEqual(merged.points?.[0].position, stale);
+  const shifted = withPointEdit(
+    base,
+    base.points!.map((point, index) =>
+      index === 0 ? { ...point, position: moved } : point,
+    ),
+    "2026-09-14T12:00:00.000Z",
+  );
+  assert.equal(shifted.pointsUpdated, "2026-09-14T12:00:00.000Z");
+  const notebook = readFileSync(
+    new URL("../src/Notebook.tsx", import.meta.url),
+    "utf8",
+  );
+  const setPoints = notebook.slice(
+    notebook.indexOf("const setPoints"),
+    notebook.indexOf("function change"),
+  );
+  assert.equal(setPoints.includes("withPointEdit("), true);
+  assert.equal(setPoints.includes("pointsUpdated: now"), false);
+});
+
+test("a skipped restore keeps unsaved text that was already on screen", () => {
+  const root = new URL("../", import.meta.url);
+  const notebook = readFileSync(new URL("src/Notebook.tsx", root), "utf8");
+  const start = notebook.indexOf("onMerge={async (incoming)");
+  const block = notebook.slice(
+    start,
+    notebook.indexOf("onRemove={async", start),
+  );
+  const gate = block.indexOf("restoreClosesEditor(");
+  const keep = block.indexOf("entryKeptAfterRemove(", gate);
+  const call = block.slice(keep, block.indexOf(");", keep));
+  assert.ok(gate > 0 && keep > gate);
+  assert.equal(call.includes("committed"), true);
+  assert.equal(call.includes("open"), false);
 });
 
 test("ihm packages remain ordinary JSON with inert derived materials", async () => {

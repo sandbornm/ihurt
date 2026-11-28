@@ -17,6 +17,7 @@ import { accountEventBody, createAnalytics } from "../src/account/analytics.ts";
 import { readTestRuntime } from "../src/account/auth.ts";
 import {
   remainingForSession,
+  retireCurrentEntry,
   revertUnconfirmedBackup,
   sourceSearchDecision,
 } from "../src/account/store.ts";
@@ -62,6 +63,7 @@ import {
   backedIdsFor,
   clearOptIn,
   signOutAccount,
+  SYNCED_IDS_KEY,
   accountDeleting,
   claimUpload,
   UPLOAD_LEASE_MS,
@@ -4412,6 +4414,121 @@ test("a delete during an in-flight upload does not restore the backup claim", as
     store,
   });
   assert.deepEqual(wiped, []);
+});
+
+test("upload bookkeeping does not restore a claim retired before it writes", async () => {
+  const inner = memory();
+  grantOptIn(inner, "user-a");
+  rememberSynced(inner, ["note"], "user-a");
+  rememberSeenEntries(inner, "user-a", ["note"]);
+  let arm = false;
+  const store: KeyValueStore = {
+    getItem(key) {
+      const value = inner.getItem(key);
+      if (arm && key === SYNCED_IDS_KEY) {
+        arm = false;
+        retireEntryOwners(inner, "note");
+        return value;
+      }
+      return value;
+    },
+    setItem(key, value) {
+      inner.setItem(key, value);
+    },
+    removeItem(key) {
+      inner.removeItem(key);
+    },
+  };
+  await pushBackup({
+    uid: "user-a",
+    token: "token-a",
+    entries: [entry("note", 1)],
+    now: NOW,
+    store,
+    pull: async () => ({ entries: [], deleted: [], revision: "1" }),
+    put: async () => {
+      arm = true;
+    },
+  });
+  assert.deepEqual(backedIdsFor(inner, "user-a"), []);
+  assert.deepEqual(
+    withoutOtherAccountEntries([entry("note", 1)], inner, "user-b").map(
+      (row) => row.id,
+    ),
+    ["note"],
+  );
+  const wiped: string[] = [];
+  await deleteSignedInAccount({
+    uid: "user-a",
+    token: "token-a",
+    confirmRecentLogin: async () => {},
+    api: { async deleteAccount() {} },
+    removeLocal: async (ids) => {
+      wiped.push(...ids);
+    },
+    deleteAuth: async () => {},
+    store: inner,
+  });
+  assert.deepEqual(wiped, []);
+});
+
+test("a user delete waits for the upload lock before it retires the claim", async () => {
+  const nav = globalThis.navigator as Navigator & { locks?: unknown };
+  const previousLocks = Object.getOwnPropertyDescriptor(nav, "locks");
+  const previousStorage = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "localStorage",
+  );
+  Object.defineProperty(nav, "locks", {
+    configurable: true,
+    get: () => undefined,
+  });
+  const store = memory();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: store,
+  });
+  grantOptIn(store, "user-a");
+  rememberSynced(store, ["note"], "user-a");
+  let releasePut = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releasePut = resolve;
+  });
+  let putStarted = () => {};
+  const started = new Promise<void>((resolve) => {
+    putStarted = resolve;
+  });
+  const pending = pushBackup({
+    uid: "user-a",
+    token: "token-a",
+    entries: [entry("note", 1)],
+    now: NOW,
+    store,
+    pull: async () => ({ entries: [], deleted: [], revision: "1" }),
+    put: async () => {
+      putStarted();
+      await gate;
+    },
+  });
+  let retiring = Promise.resolve();
+  try {
+    await started;
+    retiring = retireCurrentEntry("note");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(backedIdsFor(store, "user-a"), ["note"]);
+    releasePut();
+    await pending;
+    await retiring;
+    assert.deepEqual(backedIdsFor(store, "user-a"), []);
+  } finally {
+    releasePut();
+    await Promise.allSettled([pending, retiring]);
+    if (previousLocks) Object.defineProperty(nav, "locks", previousLocks);
+    else delete (nav as { locks?: unknown }).locks;
+    if (previousStorage)
+      Object.defineProperty(globalThis, "localStorage", previousStorage);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
 });
 
 test("a failed upload does not claim the entry for the next account", async () => {

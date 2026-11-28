@@ -527,6 +527,13 @@ export function rememberSyncedEdits(
   writeBook(store, book);
 }
 
+// Another tab can commit a retirement during a read. The second read is the
+// record this write uses, so that id is not put back on the backup list.
+function retiredIdsFor(store: KeyValueStore, uid: string): Set<string> {
+  readBook(store);
+  return new Set(Object.keys(readBook(store)[uid]?.retired ?? {}));
+}
+
 function retainSynced(
   store: KeyValueStore,
   entries: readonly BackupEntry[],
@@ -534,15 +541,21 @@ function retainSynced(
 ) {
   const book = readBook(store);
   const current = book[uid] ?? emptyAccount();
-  const window = [...new Set(entries.map((entry) => entry.id))];
+  const retiredIds = new Set(Object.keys(current.retired));
+  const window = [...new Set(entries.map((entry) => entry.id))].filter(
+    (id) => !retiredIds.has(id),
+  );
   const edited = { ...current.edited };
   for (const entry of entries) {
+    if (retiredIds.has(entry.id)) continue;
     const stamp = syncStampOf(entry);
     if (stamp.note || stamp.points) edited[entry.id] = stamp;
   }
   book[uid] = {
     window,
-    backed: [...new Set([...current.backed, ...window])],
+    backed: [...new Set([...current.backed, ...window])].filter(
+      (id) => !retiredIds.has(id),
+    ),
     removed: current.removed,
     downloaded: current.downloaded,
     edited,
@@ -1268,9 +1281,7 @@ export async function pushBackup<T extends BackupEntry>(input: {
         // That retirement already ran. This success must not put the id
         // back on the backup list or the seen list.
         const deletedNow = new Set(await snapshotOf(input.deletedIds));
-        const retiredNow = new Set(
-          Object.keys(readBook(input.store)[input.uid]?.retired ?? {}),
-        );
+        const retiredNow = retiredIdsFor(input.store, input.uid);
         const claimed = windowed.filter(
           (entry) =>
             !heldIds.has(entry.id) &&

@@ -518,12 +518,16 @@ export async function enableBackup(
   }
 }
 
-export function retireCurrentEntry(id: string) {
-  retireEntryOwners(browserStore(), id);
+export function retireCurrentEntry(id: string): Promise<void> {
+  return withUploadLock(async () => {
+    retireEntryOwners(browserStore(), id);
+  });
 }
 
-export function restoreCurrentEntry(id: string) {
-  restoreEntryOwners(browserStore(), id);
+export function restoreCurrentEntry(id: string): Promise<void> {
+  return withUploadLock(async () => {
+    restoreEntryOwners(browserStore(), id);
+  });
 }
 
 export async function disableBackup() {

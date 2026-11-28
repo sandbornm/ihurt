@@ -108,6 +108,21 @@ function setState(next: AccountSnapshot) {
   emit();
 }
 
+// If the first backup PUT was accepted but opt-in never finished, put the
+// previous cloud snapshot back so the account does not keep those notes.
+export async function revertUnconfirmedBackup(
+  client: Pick<AccountApi, "getEntries" | "putEntries">,
+  token: string,
+  previous: readonly BackupEntry[],
+): Promise<void> {
+  try {
+    const latest = await client.getEntries(token);
+    await client.putEntries(token, previous, latest.revision);
+  } catch {
+    // Best-effort rollback. Opt-in still does not complete.
+  }
+}
+
 export function subscribeAccount(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -397,6 +412,8 @@ export async function enableBackup(
             throw error;
           }
           const upload = await claimUpload(browserStore(), session.uid);
+          let accepted = false;
+          let revert = async () => {};
           try {
             if (
               state.session?.uid !== session.uid ||
@@ -407,16 +424,24 @@ export async function enableBackup(
               return;
             }
             await api.putEntries(token, windowed, sync.revision);
+            accepted = true;
+            revert = async () => {
+              if (!accepted || !api) return;
+              accepted = false;
+              await revertUnconfirmedBackup(api, token, remote);
+            };
             if (
               state.session?.uid !== session.uid ||
               backupEpoch(browserStore()) !== epoch ||
               accountDeleting(browserStore(), session.uid)
             ) {
+              await revert();
               setState({ ...state, busy: false });
               return;
             }
             const merged = await onMerge(mine);
             if (!Array.isArray(merged)) {
+              await revert();
               setState({ ...state, busy: false, error: "error" });
               return;
             }
@@ -441,11 +466,14 @@ export async function enableBackup(
               session.uid,
             );
             if (gone.length > 0) {
-              await onRemove?.(gone);
-              if (onRemove) {
-                rememberRemoteDeletes(browserStore(), gone, session.uid);
-                for (const id of gone)
-                  retireEntry(browserStore(), session.uid, id);
+              try {
+                await onRemove?.(gone);
+              } finally {
+                if (onRemove) {
+                  rememberRemoteDeletes(browserStore(), gone, session.uid);
+                  for (const id of gone)
+                    retireEntry(browserStore(), session.uid, id);
+                }
               }
             }
             if (
@@ -453,13 +481,16 @@ export async function enableBackup(
               backupEpoch(browserStore()) !== epoch ||
               accountDeleting(browserStore(), session.uid)
             ) {
+              await revert();
               setState({ ...state, busy: false });
               return;
             }
             grantOptIn(browserStore(), session.uid);
+            accepted = false;
             analytics.record("sync_on");
             setState({ ...state, busy: false, optedIn: true });
           } finally {
+            if (accepted) await revert();
             await releaseUpload(browserStore(), session.uid, upload);
           }
         });

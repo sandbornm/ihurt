@@ -15,7 +15,7 @@ iHurt is already a **hybrid** product, not a greenfield native rewrite.
 | Web / notebook UI | React 19, TypeScript, Vite 7 | Pins, journal, intensity, reading, sharing UI |
 | 3D / graphics | Three.js, Draco WASM, AssemblyScript heat WASM | Anatomy viewer (~11.5 MB GLB models) |
 | Hands | MediaPipe Tasks Vision (bundled WASM + model) | Front-camera gesture pin / dial / save |
-| Local storage | IndexedDB (shared web + WKWebView) | Entries, drafts; no cloud sync |
+| Local storage | IndexedDB (shared web + WKWebView) | Entries, drafts; optional cloud backup after sign-in |
 | Optional AI | FastAPI (Python/uv) + provider adapters | Local BYOK; **hidden on iOS** |
 | Voice (web) | Off by default; ElevenLabs or OpenAI by env opt-in | Optional; not required for typed drafts |
 | Voice (iOS) | Apple Speech + microphone (on-device only) | Native Capacitor plugin |
@@ -52,7 +52,7 @@ Ship a **TestFlight / App Store “notebook”** that matches what the Capacitor
 6. Strong “not medical advice” copy, offline credits, and App Store privacy answers based on actual data flows; review [PrivacyInfo.xcprivacy](../ios/App/App/PrivacyInfo.xcprivacy) separately for required-reason APIs and SDK declarations
 7. Optional sign-in and backup. No analytics SDK, no in-app purchase, and the journal works on device without an account
 
-**Explicitly out of MVP:** SwiftUI rewrite, native Metal renderer, cloud backup, in-app subscriptions, native PDF, Android, App Clip, HealthKit, Clinical / FDA pathway.
+**Explicitly out of MVP:** SwiftUI rewrite, native Metal renderer, in-app subscriptions, native PDF, Android, App Clip, HealthKit, Clinical / FDA pathway.
 
 ### Lift rating
 

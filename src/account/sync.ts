@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_REQUEST_MS,
   AccountApiError,
   assertSyncEntryLimit,
   isBackupConflict,
@@ -24,7 +25,7 @@ const SEEN_ENTRIES_KEY = "ihurt-seen-entries";
 const UPLOADS_KEY = "ihurt-backup-uploads";
 const UPLOAD_LOCK = UPLOADS_KEY;
 const DELETING_KEY = "ihurt-account-deleting";
-const UPLOAD_LEASE_MS = 2 * 60 * 1000;
+export const UPLOAD_LEASE_MS = ACCOUNT_REQUEST_MS + 30_000;
 
 export interface KeyValueStore {
   getItem(key: string): string | null;
@@ -1254,12 +1255,14 @@ export async function pushBackup<T extends BackupEntry>(input: {
           throw error;
         }
         if (drop.length > 0 && input.forget) {
-          await input.forget(drop);
-          // The local row is gone. Drop this account's claim too, or a later
-          // re-import is removed when the account is deleted. The server
-          // tombstone in `removed` stays.
-          rememberRemoteDeletes(input.store, remoteGone, input.uid);
-          for (const id of drop) retireEntry(input.store, input.uid, id);
+          try {
+            await input.forget(drop);
+          } finally {
+            // Mark even if local removal throws, or the next push uploads
+            // these rows again.
+            rememberRemoteDeletes(input.store, remoteGone, input.uid);
+            for (const id of drop) retireEntry(input.store, input.uid, id);
+          }
         } else rememberRemoteDeletes(input.store, remoteGone, input.uid);
         // The user can delete this entry while the PUT is still sending.
         // That retirement already ran. This success must not put the id

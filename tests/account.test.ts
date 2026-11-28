@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  ACCOUNT_REQUEST_MS,
   ACCOUNT_RESPONSE_BYTES,
   AccountApiError,
   accountApiOrigin,
@@ -16,6 +17,7 @@ import { accountEventBody, createAnalytics } from "../src/account/analytics.ts";
 import { readTestRuntime } from "../src/account/auth.ts";
 import {
   remainingForSession,
+  revertUnconfirmedBackup,
   sourceSearchDecision,
 } from "../src/account/store.ts";
 import { completeEmailLink } from "../src/account/firebase-auth.ts";
@@ -62,6 +64,7 @@ import {
   signOutAccount,
   accountDeleting,
   claimUpload,
+  UPLOAD_LEASE_MS,
   deleteSignedInAccount,
   grantOptIn,
   optedIn,
@@ -5145,5 +5148,111 @@ test("config comes from env and the test runtime stays on loopback", async () =>
     readTestRuntime("127.0.0.1", { __IHURT_ACCOUNT_RUNTIME__: runtime })
       ?.apiBase,
     "https://ihurt-api.test",
+  );
+});
+
+test("a first backup PUT is rolled back if opt-in never finishes", async () => {
+  const previous = [entry("already-there", 1)];
+  const revisions: string[] = [];
+  const uploads: string[][] = [];
+  await revertUnconfirmedBackup(
+    {
+      async getEntries() {
+        return {
+          entries: [entry("first-backup", 1)],
+          deleted: [],
+          revision: "2",
+        };
+      },
+      async putEntries(_token, rows, revision) {
+        revisions.push(revision ?? "");
+        uploads.push(rows.map((row) => row.id));
+      },
+    },
+    "token-a",
+    previous,
+  );
+  assert.deepEqual(revisions, ["2"]);
+  assert.deepEqual(uploads, [["already-there"]]);
+
+  const store = readFileSync(
+    new URL("../src/account/store.ts", import.meta.url),
+    "utf8",
+  );
+  const start = store.indexOf("export async function enableBackup");
+  const putAt = store.indexOf(
+    "await api.putEntries(token, windowed, sync.revision)",
+    start,
+  );
+  const grantAt = store.indexOf("grantOptIn(", putAt);
+  const mergeFail = store.indexOf("if (!Array.isArray(merged))", putAt);
+  const afterPut = store.slice(putAt, grantAt);
+  assert.ok(
+    putAt > start &&
+      grantAt > putAt &&
+      mergeFail > putAt &&
+      mergeFail < grantAt,
+  );
+  assert.equal(afterPut.includes("await revertUnconfirmedBackup("), true);
+  assert.equal(afterPut.includes("await revert();"), true);
+  const grantSlice = store.slice(grantAt, grantAt + 80);
+  assert.equal(grantSlice.includes("accepted = false"), true);
+});
+
+test("a remote delete stays marked when local removal throws", async () => {
+  const store = memory();
+  grantOptIn(store, "user-a");
+  rememberSynced(store, ["gone", "keep"], "user-a");
+  const sent: string[][] = [];
+  await assert.rejects(
+    () =>
+      pushBackup({
+        uid: "user-a",
+        token: "token-a",
+        entries: [entry("gone", 1), entry("keep", 1), entry("fresh", 1)],
+        now: NOW,
+        store,
+        pull: async () => ({
+          entries: [entry("keep", 1)],
+          deleted: ["gone"],
+        }),
+        put: async (_token, rows) => {
+          sent.push(rows.map((row) => row.id).sort());
+        },
+        forget: async () => {
+          throw new Error("remove failed");
+        },
+      }),
+    (error: unknown) =>
+      error instanceof Error && error.message === "remove failed",
+  );
+  assert.deepEqual(sent, [["fresh", "keep"]]);
+  assert.deepEqual(removedIdsFor(store, "user-a"), ["gone"]);
+  const again: string[][] = [];
+  await pushBackup({
+    uid: "user-a",
+    token: "token-a",
+    entries: [entry("gone", 1), entry("keep", 1)],
+    now: NOW,
+    store,
+    deletedIds: ["gone"],
+    pull: async () => [entry("keep", 1)],
+    put: async (_token, rows) => {
+      again.push(rows.map((row) => row.id));
+    },
+  });
+  assert.deepEqual(again, [["keep"]]);
+});
+
+test("the fallback tab-lock lease outlasts the longest sync request", () => {
+  assert.ok(UPLOAD_LEASE_MS > ACCOUNT_REQUEST_MS);
+  assert.equal(UPLOAD_LEASE_MS, ACCOUNT_REQUEST_MS + 30_000);
+  const sync = readFileSync(
+    new URL("../src/account/sync.ts", import.meta.url),
+    "utf8",
+  );
+  assert.equal(
+    sync.includes("export const UPLOAD_LEASE_MS = ACCOUNT_REQUEST_MS + 30_000"),
+    true,
   );
 });

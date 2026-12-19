@@ -411,7 +411,8 @@ assert.match(
 assert.match(types, /pointsUpdated\?: string/);
 assert.match(data, /entry\.pointsUpdated = date\(e\.pointsUpdated\)/);
 assert.match(data, /pointsUpdated: entry\.pointsUpdated/);
-assert.match(notebook, /pointsUpdated: now/);
+assert.match(storage, /pointsUpdated: now/);
+assert.match(notebook, /withPointEdit\(/);
 assert.match(exp, /export function entryForExport/);
 assert.match(
   notebook,

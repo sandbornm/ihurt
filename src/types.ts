@@ -112,6 +112,9 @@ export interface PainPoint {
     mesh_name?: string;
   };
 }
+// Map fields with their own stamp in SavedMap.mapUpdated. summary follows
+// the note and regions follow the pins.
+export type MapDetail = Exclude<keyof HurtMap, "summary" | "regions">;
 export interface HurtMap {
   title: string;
   summary: string;
@@ -142,11 +145,22 @@ export interface SavedMap {
     description?: string;
     regions: RegionId[];
     checked: string;
+    version?: string;
     references: NonNullable<SavedMap["references"]>;
   };
   id: string;
   created: string;
   updated?: string;
+  // When the note text last changed. Missing on older rows. Not the research stamp.
+  noteUpdated?: string;
+  // When the pins last changed. Missing on older rows. A missing stamp is older.
+  pointsUpdated?: string;
+  // When each map detail last changed, by field. A field with no stamp is
+  // older than one with a stamp; a stamped blank is a deliberate clear.
+  mapUpdated?: Partial<Record<MapDetail, string>>;
+  // When the AI note was last saved or removed. A stamp with no ai is a
+  // deliberate removal. Missing is older than any stamp.
+  aiUpdated?: string;
   note: string;
   map: HurtMap;
   answers: Answer[];

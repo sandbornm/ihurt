@@ -44,6 +44,7 @@ import {
   downloadViewport,
   downloadReport,
   printMap,
+  entryForExport,
 } from "./export";
 import { isNativeApp } from "./platform/files";
 import { applyVoiceDraft } from "./voice/draft";
@@ -63,6 +64,10 @@ import {
   saveResearch,
   storeEntries,
   removeEntry,
+  editorAfterSave,
+  withStampedResearch,
+  entryReferences,
+  withMapDetails,
   type Draft,
 } from "./notebook-storage";
 import { activities, activityName, activityRegions } from "./activities";
@@ -210,26 +215,42 @@ export default function Notebook({
     if (remember) markHistory.current.record(points);
     setEntry((old) => {
       const next = updater(old.points ?? []);
+      const now = new Date().toISOString();
       return {
         ...old,
         points: next,
-        updated: new Date().toISOString(),
+        updated: now,
+        pointsUpdated: now,
         map: { ...old.map, regions: [...new Set(next.map((p) => p.region))] },
       };
     });
   };
   function change(patch: Partial<SavedMap>) {
-    setEntry((e) => ({ ...e, ...patch, updated: new Date().toISOString() }));
+    const now = new Date().toISOString();
+    setEntry((e) => {
+      const { map, ...rest } = patch;
+      const next = map ? withMapDetails(e, map, now) : e;
+      return {
+        ...next,
+        ...rest,
+        updated: now,
+        ...(patch.note !== undefined ? { noteUpdated: now } : {}),
+        // Removing the AI note stamps it, so a search or load keeps it gone.
+        ...("ai" in patch ? { aiUpdated: now } : {}),
+      };
+    });
   }
   function context(
     field: "title" | "quality" | "activity" | "duration" | "intensity",
     value: string | number | null,
   ) {
-    setEntry((e) => ({
-      ...e,
-      updated: new Date().toISOString(),
-      map: { ...e.map, [field]: value },
-    }));
+    setEntry((e) => {
+      const now = new Date().toISOString();
+      return {
+        ...withMapDetails(e, { [field]: value }, now),
+        updated: now,
+      };
+    });
   }
   useEffect(() => {
     let cancelled = false;
@@ -333,23 +354,18 @@ export default function Notebook({
   }
   function currentEntry(): SavedMap {
     const item = finishEntry(entry);
-    return {
-      ...item,
-      references: [
-        ...(item.research?.references ?? []),
-        ...findReadings(
-          item.map.regions,
-          `${note} ${item.map.activity}`,
-          readingSources,
-        ).map((r) => ({
-          title: r.title,
-          kind: r.type === "Video" ? ("video" as const) : ("article" as const),
-          url: r.url,
-          publisher: sources.find((s) => s.id === r.source)!.name,
-          checked: r.checked,
-        })),
-      ].filter((r, i, all) => all.findIndex((v) => v.url === r.url) === i),
-    };
+    const readings = findReadings(
+      item.map.regions,
+      `${note} ${item.map.activity}`,
+      readingSources,
+    ).map((r) => ({
+      title: r.title,
+      kind: r.type === "Video" ? ("video" as const) : ("article" as const),
+      url: r.url,
+      publisher: sources.find((s) => s.id === r.source)!.name,
+      checked: r.checked,
+    }));
+    return { ...item, references: entryReferences(item, readings) };
   }
   async function commit() {
     if (!valid || busy) return false;
@@ -357,8 +373,10 @@ export default function Notebook({
     setBusy(true);
     setError("");
     try {
-      await storeEntries([item]);
-      setSaved((old) => [...old.filter((e) => e.id !== item.id), item]);
+      const [savedRow] = await storeEntries([item]);
+      const saved = savedRow ?? item;
+      setSaved((old) => [...old.filter((e) => e.id !== saved.id), saved]);
+      setEntry((current) => editorAfterSave(current, item, saved));
       setToast(t("notebook.toast.saved"));
       return true;
     } catch {
@@ -374,8 +392,9 @@ export default function Notebook({
       setBusy(true);
       const item = currentEntry();
       try {
-        await storeEntries([item]);
-        setSaved((old) => [...old.filter((e) => e.id !== item.id), item]);
+        const [savedRow] = await storeEntries([item]);
+        const saved = savedRow ?? item;
+        setSaved((old) => [...old.filter((e) => e.id !== saved.id), saved]);
       } catch {
         setError(t("notebook.error.saveBeforeNew"));
         setBusy(false);
@@ -408,11 +427,9 @@ export default function Notebook({
     try {
       if (valid && entry.id !== item.id) {
         const previous = currentEntry();
-        await storeEntries([previous]);
-        setSaved((old) => [
-          ...old.filter((e) => e.id !== previous.id),
-          previous,
-        ]);
+        const [savedRow] = await storeEntries([previous]);
+        const saved = savedRow ?? previous;
+        setSaved((old) => [...old.filter((e) => e.id !== saved.id), saved]);
       }
       openEntry(item);
     } catch {
@@ -442,8 +459,9 @@ export default function Notebook({
   async function undoDelete() {
     if (!removed) return;
     try {
-      await storeEntries([removed]);
-      setSaved((old) => [...old.filter((e) => e.id !== removed.id), removed]);
+      const [savedRow] = await storeEntries([removed]);
+      const saved = savedRow ?? removed;
+      setSaved((old) => [...old.filter((e) => e.id !== saved.id), saved]);
       setRemoved(null);
       setToast(t("notebook.toast.restored"));
     } catch {
@@ -469,8 +487,8 @@ export default function Notebook({
           },
         ];
       });
-      await storeEntries(additions);
-      setSaved((old) => [...old, ...additions]);
+      const stored = await storeEntries(additions);
+      setSaved((old) => [...old, ...stored]);
       setTab("journal");
       setToast(t("notebook.toast.imported", { count: additions.length }));
     } catch (e) {
@@ -699,7 +717,15 @@ export default function Notebook({
                         <button
                           className="text-button"
                           onClick={() =>
-                            void exportFile(() => download(item, "json"))
+                            void exportFile(() =>
+                              download(
+                                entryForExport(
+                                  item,
+                                  valid ? currentEntry() : undefined,
+                                ),
+                                "json",
+                              ),
+                            )
                           }
                         >
                           {t("notebook.exportJson")}
@@ -1337,17 +1363,19 @@ export default function Notebook({
                       entry={currentEntry()}
                       sources={readingSources}
                       onSave={async (research) => {
-                        const updated = await saveResearch(entry.id, research);
+                        // The latest editor, which the autosave has not
+                        // written yet. The search merges against it, and the
+                        // handback keeps only what changed since.
+                        const searched = draftRef.current.entry;
+                        const updated = await saveResearch(
+                          entry.id,
+                          research,
+                          searched,
+                        );
                         if (!updated)
                           throw Error(t("notebook.error.removedDuringSearch"));
                         setEntry((e) =>
-                          e.id === entry.id
-                            ? {
-                                ...e,
-                                research,
-                                updated: new Date().toISOString(),
-                              }
-                            : e,
+                          withStampedResearch(e, entry.id, updated, searched),
                         );
                         setSaved((old) => [
                           ...old.filter((e) => e.id !== updated.id),
@@ -1478,7 +1506,15 @@ export default function Notebook({
                         onSave={(ai) =>
                           setEntry((e) =>
                             e.id === entry.id
-                              ? { ...e, ai, updated: new Date().toISOString() }
+                              ? (() => {
+                                  const now = new Date().toISOString();
+                                  return {
+                                    ...e,
+                                    ai,
+                                    updated: now,
+                                    aiUpdated: now,
+                                  };
+                                })()
                               : e,
                           )
                         }

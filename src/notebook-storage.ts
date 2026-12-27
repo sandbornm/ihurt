@@ -807,14 +807,6 @@ export async function saveResearch(
       const savedDraft =
         currentDraft?.entry.id === entryId ? currentDraft.entry : undefined;
       const openEditor = editor?.id === entryId ? editor : undefined;
-      // Three records: the stored row, the saved draft (which another tab may
-      // have written after this editor), and this tab's open editor. Note and
-      // pins each go to the newest by their own stamp, folding the draft onto
-      // the row and then the editor onto that; a tie keeps the earlier side.
-      // Map details go by their own field stamps (mergeMap). Other fields
-      // have no stamp, so the newest record by updated leads and nothing only
-      // one record holds is dropped: readings union by URL, answers merge by
-      // question, and legacy unstamped map details are filled.
       const ranked = byUpdated([stored, savedDraft, openEditor]);
       const entry = ranked[0];
       if (!entry) return;

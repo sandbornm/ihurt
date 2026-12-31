@@ -47,7 +47,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "8.7.1",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.0",
     "@types/three": "^0.187.0",

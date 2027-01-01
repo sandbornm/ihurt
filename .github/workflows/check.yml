@@ -14,13 +14,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           check-latest: true
           cache: npm
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
       - run: npm ci
@@ -28,9 +28,6 @@ jobs:
       - run: npm run check
       - name: Check extraction eval against thresholds
         run: npm run eval:extraction -- --check
-      # Regression floor on the honest measure. These numbers are the first blind
-      # run of the verifier, not a target. Never tune the verifier against the
-      # held-out notes to move them; add tuning cases to cases.json instead.
       - name: Check held-out extraction eval floor
         run: |
           H=tests/fixtures/extraction-eval
@@ -61,7 +58,7 @@ jobs:
         run: npm run test:voice
       - name: Check Apple speech integration with a mocked bridge
         run: npm run test:ios-speech
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: browser-check

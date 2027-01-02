@@ -20,7 +20,7 @@ ihurt-mcp = "ihurt_mcp.cli:main"
 dev = ["pytest>=8.3,<10", "ruff>=0.15,<1"]
 
 [build-system]
-requires = ["uv_build>=0.12.15,<0.13"]
+requires = ["uv_build>=0.12.15,<0.15"]
 build-backend = "uv_build"
 
 [tool.uv]
